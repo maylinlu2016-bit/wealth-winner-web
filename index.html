@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="理財大贏家" />
+  <title>理財大贏家 — 台股資金流向與籌碼起漲雷達</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="mode-mobile">
+  <!-- Desktop Preview Top Utility Bar (shown only on wide screens) -->
+  <div class="desktop-toolbar" id="desktopToolbar">
+    <div class="desktop-toolbar-left">
+      <span class="toolbar-dot"></span>
+      <span>理財大贏家 PWA 原型預覽</span>
+      <span class="toolbar-sep">|</span>
+      <span id="dataSourceBadge" class="toolbar-badge">示範模擬數據（非即時報價）</span>
+    </div>
+    <div class="desktop-toolbar-right">
+      <button type="button" class="mode-btn active" id="btnModeMobile" aria-pressed="true">📱 手機 App 模式</button>
+      <button type="button" class="mode-btn" id="btnModeDesktop" aria-pressed="false">💻 桌面寬螢幕</button>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div class="app-shell" id="appShell">
+    <!-- Sticky App Header -->
+    <header class="app-header">
+      <div class="header-top">
+        <div class="brand-wrap">
+          <img src="./icon.svg" alt="理財大贏家" class="brand-icon" />
+          <div>
+            <h1 class="brand-title">理財大贏家</h1>
+            <p class="brand-sub" id="headerSubtitle">籌碼 × 起漲資金雷達</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="icon-pill" id="btnQuickSearch" title="快速搜尋個股" aria-label="搜尋個股">
+            <span>🔍</span><span class="pill-label">查股</span>
+          </button>
+          <button type="button" class="icon-pill tg-pill" id="btnHeaderTg" title="Telegram 推播中心" aria-label="Telegram 推播">
+            <span>✈️</span><span class="pill-label">TG</span>
+          </button>
+        </div>
+      </div>
+      <div class="demo-ribbon" id="demoRibbon">
+        <span class="ribbon-tag">研究示範</span>
+        <span id="demoRibbonText">目前為示範模擬數據｜僅供量化研究與介面驗證，非投資建議</span>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="app-main" id="appMain">
+      <!-- TAB 1: 資金總覽 -->
+      <section class="tab-panel active" id="tab-overview" data-tab="overview" aria-label="資金總覽">
+        <div class="section-grid-2" id="indexCards"></div>
+
+        <!-- Market Breadth -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">盤面多空溫度計</h2>
+            <span class="chip-muted" id="breadthSummary">偏多格局</span>
+          </div>
+          <div class="breadth-bar-wrap" id="breadthBar"></div>
+          <div class="breadth-legend" id="breadthLegend"></div>
+        </div>
+
+        <!-- Three Major Institutional Investors -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">三大法人資金動向（億元）</h2>
+            <span class="chip-accent" id="instTotalChip">合計 --</span>
+          </div>
+          <div class="inst-bars" id="instBars"></div>
+          <p class="insight-note" id="instInsight"></p>
+        </div>
+
+        <!-- Advisor-style 3-Session Briefing -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">投顧視角三時段焦點</h2>
+            <div class="seg-control" role="tablist" aria-label="盤勢時段切換">
+              <button type="button" class="seg-btn" data-session="pre">盤前</button>
+              <button type="button" class="seg-btn active" data-session="intra">盤中</button>
+              <button type="button" class="seg-btn" data-session="post">盤後</button>
+            </div>
+          </div>
+          <div class="briefing-box" id="briefingBox"></div>
+        </div>
+
+        <!-- Sector Capital Heatmap -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">產業資金流向熱力圖</h2>
+            <span class="chip-muted">點族群下鑽個股 →</span>
+          </div>
+          <div class="heatmap-grid" id="sectorHeatmap"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: 族群輪動 -->
+      <section class="tab-panel" id="tab-sectors" data-tab="sectors" aria-label="族群輪動">
+        <div class="sticky-subbar">
+          <div class="filter-pills" id="sectorSortPills">
+            <button type="button" class="pill-btn active" data-sort="flow">🔥 資金淨流入</button>
+            <button type="button" class="pill-btn" data-sort="change">📈 漲幅最強</button>
+            <button type="button" class="pill-btn" data-sort="share">💰 成交比重</button>
+          </div>
+        </div>
+        <div id="sectorList" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 3: 起漲雷達 -->
+      <section class="tab-panel" id="tab-radar" data-tab="radar" aria-label="起漲雷達">
+        <div class="sticky-subbar">
+          <div class="search-bar-inline">
+            <span class="search-icon">🔍</span>
+            <input type="search" id="radarSearchInput" placeholder="搜尋股票代號或名稱（例：2330、奇鋐）" autocomplete="off" />
+          </div>
+          <div class="filter-pills" id="radarFilterPills">
+            <button type="button" class="pill-btn active" data-strategy="all">全部訊號</button>
+            <button type="button" class="pill-btn" data-strategy="breakout">🔥 爆量起漲</button>
+            <button type="button" class="pill-btn" data-strategy="trust">🏦 投信連買</button>
+            <button type="button" class="pill-btn" data-strategy="leader">🌊 族群領漲</button>
+            <button type="button" class="pill-btn" data-strategy="warning">⚠️ 高檔警戒</button>
+          </div>
+        </div>
+        <div class="radar-meta-bar">
+          <span id="radarCountLabel">共篩選 0 檔符合條件</span>
+          <span class="meta-hint">客觀量價與籌碼條件（非投資建議）</span>
+        </div>
+        <div id="radarList" class="stack-list"></div>
+      </section>
+
+      <!-- TAB 4: 籌碼K線 -->
+      <section class="tab-panel" id="tab-kline" data-tab="kline" aria-label="籌碼K線">
+        <!-- Stock Quick Switcher -->
+        <div class="stock-strip" id="klineStockStrip" aria-label="快速切換個股"></div>
+
+        <!-- Stock Quote Header Card -->
+        <div class="card quote-card" id="klineQuoteCard"></div>
+
+        <!-- Interactive Chart Card -->
+        <div class="card chart-card">
+          <div class="chart-controls-row">
+            <div class="seg-control" id="timeframeSwitch">
+              <button type="button" class="seg-btn active" data-tf="day">日K</button>
+              <button type="button" class="seg-btn" data-tf="week">週K</button>
+              <button type="button" class="seg-btn" data-tf="intraday">分時模擬</button>
+            </div>
+            <div class="ma-toggles" id="maToggles">
+              <button type="button" class="ma-chip active ma5" data-ma="5">MA5</button>
+              <button type="button" class="ma-chip active ma20" data-ma="20">MA20</button>
+              <button type="button" class="ma-chip active ma60" data-ma="60">MA60</button>
+            </div>
+          </div>
+
+          <div class="crosshair-readout" id="crosshairReadout">
+            <span>滑動或觸碰 K 線查看精確數據與訊號條件</span>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas id="klineCanvas" height="270"></canvas>
+          </div>
+
+          <div class="subchart-tabs" id="subchartSwitch">
+            <button type="button" class="sub-tab active" data-sub="volume">成交量</button>
+            <button type="button" class="sub-tab" data-sub="inst">三大法人</button>
+            <button type="button" class="sub-tab" data-sub="mainforce">主力買賣超</button>
+          </div>
+          <div class="canvas-wrap sub-canvas-wrap">
+            <canvas id="subCanvas" height="115"></canvas>
+          </div>
+          <div class="chart-legend-row" id="chartLegendRow"></div>
+        </div>
+
+        <!-- 4-Dimension Chip Health -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">四維籌碼與動能健檢</h2>
+            <span class="chip-accent" id="healthTotalBadge">綜合評分 --</span>
+          </div>
+          <div class="health-grid" id="healthGrid"></div>
+          <p class="insight-note" id="healthSummary"></p>
+        </div>
+
+        <!-- Top 5 Buy vs Sell Broker Branches (Demo) -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">主力券商分點進出示意</h2>
+            <span class="chip-muted">示範模擬（待接付費分點源）</span>
+          </div>
+          <div class="broker-split" id="brokerTable"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: 自選與警示（Telegram 連動中心） -->
+      <section class="tab-panel" id="tab-alerts" data-tab="alerts" aria-label="自選與警示">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">⭐ 我的自選監控清單</h2>
+            <span class="chip-muted" id="watchlistCount">0 檔</span>
+          </div>
+          <form class="add-watch-form" id="addWatchForm">
+            <input type="text" id="inputNewCode" maxlength="6" placeholder="輸入台股代號（例：2303）" required />
+            <input type="number" step="0.5" id="inputNewBreakout" placeholder="突破價(選填)" />
+            <input type="number" step="0.5" id="inputNewDefense" placeholder="防守價(選填)" />
+            <button type="submit" class="btn-action primary" id="btnAddCustomStock">＋ 加入監控</button>
+          </form>
+          <p class="sync-hint" id="watchlistSyncHint">提示：雲端靜態版自選股僅儲存於您手機本機瀏覽器，不回傳任何後端；Telegram 雲端監控清單請於您的 GitHub 私人倉庫修改 <code>watchlist.txt</code>。</p>
+          <div id="watchlistContainer" class="stack-list"></div>
+        </div>
+
+        <!-- Telegram Push Center -->
+        <div class="card tg-card">
+          <div class="card-head">
+            <h2 class="card-title">✈️ Telegram 手機即時推播中心</h2>
+            <span class="chip-tg">免費・無則數上限</span>
+          </div>
+          <p class="tg-desc">
+            雲端隔離版由 <strong>GitHub Actions（私人倉庫）</strong> 於週一～五盤中每 10 分鐘自動巡檢、15:35 推播盤後三大法人總結，關電腦也能準時通知，且與您的實體電腦完全隔離。
+          </p>
+
+          <div class="tg-sim-controls">
+            <label for="tgStockSelect" class="field-label">選擇個股預覽 Telegram 訊號卡</label>
+            <div class="tg-sim-row">
+              <select id="tgStockSelect" class="dark-select"></select>
+              <button type="button" class="btn-primary-tg" id="btnSimulateTg">模擬推播預覽</button>
+            </div>
+          </div>
+
+          <div class="tg-chat-preview" id="tgChatPreview" aria-live="polite"></div>
+
+          <div class="tg-steps">
+            <h3>📱 手機隨時修改雲端監控清單（零跳板隔離設計）</h3>
+            <ol>
+              <li>用手機瀏覽器打開您的 GitHub 私人倉庫，點開 <code>watchlist.txt</code> 直接增刪股票代號與突破／防守價。</li>
+              <li>Token 與 Chat ID 僅存於 GitHub 加密 <code>Secrets</code>，不接觸您的實體電腦與內網。</li>
+              <li>詳見專案中的 <code>雲端隔離部署與資安指南.md</code> 完成 5 分鐘設定。</li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- Legal Compliance Notice -->
+        <div class="card compliance-card">
+          <h2 class="card-title">⚖️ 合規與免責聲明</h2>
+          <p>
+            本系統定位為<strong>個人研究用之公開市場數據視覺化與客觀條件篩選工具</strong>，非經金融監督管理委員會核准之證券投資顧問事業（詳見《證券投資信託及顧問法》第 4 條、第 70-1 條與第 107 條）。
+          </p>
+          <p>
+            畫面預設顯示之價格、K 線、法人與分點資料均為<strong>示範模擬數據</strong>，非即時報價亦不構成任何有價證券之買賣推介或獲利保證；所有交易決策請務必獨立審慎判斷並自負風險。
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Mobile App Navigation Bar -->
+    <nav class="bottom-nav" id="bottomNav" aria-label="主要頁籤導覽">
+      <button type="button" class="nav-item active" data-target="overview">
+        <span class="nav-icon">📊</span>
+        <span class="nav-label">資金總覽</span>
+      </button>
+      <button type="button" class="nav-item" data-target="sectors">
+        <span class="nav-icon">🔥</span>
+        <span class="nav-label">族群輪動</span>
+      </button>
+      <button type="button" class="nav-item" data-target="radar">
+        <span class="nav-icon">🎯</span>
+        <span class="nav-label">起漲雷達</span>
+        <span class="nav-badge" id="radarNavBadge">8</span>
+      </button>
+      <button type="button" class="nav-item" data-target="kline">
+        <span class="nav-icon">🕯️</span>
+        <span class="nav-label">籌碼K線</span>
+      </button>
+      <button type="button" class="nav-item" data-target="alerts">
+        <span class="nav-icon">✈️</span>
+        <span class="nav-label">自選推播</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Quick Search Modal -->
+  <div class="modal-backdrop hidden" id="searchModal" role="dialog" aria-modal="true" aria-labelledby="searchModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="searchModalTitle">快速查詢台股個股</h2>
+        <button type="button" class="btn-close-modal" id="btnCloseSearch" aria-label="關閉搜尋">✕</button>
+      </div>
+      <div class="search-bar-inline">
+        <span class="search-icon">🔍</span>
+        <input type="search" id="modalSearchInput" placeholder="輸入代號、名稱或族群（例：2330、矽光子）" autocomplete="off" />
+      </div>
+      <div id="modalSearchResults" class="modal-results"></div>
+    </div>
+  </div>
+
+  <!-- Toast Feedback -->
+  <div class="toast hidden" id="appToast" role="status" aria-live="polite"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
