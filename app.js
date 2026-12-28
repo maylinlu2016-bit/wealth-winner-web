@@ -40,11 +40,38 @@
   }
 
   async function syncWatchlistFromServer() {
-    // 雲端靜態版採純前端唯讀隔離，不呼叫任何後端寫入 API
+    try {
+      const resp = await fetch('/api/watchlist', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.ok && Array.isArray(data.items) && data.items.length > 0) {
+        state.watchlist = data.items.map((it) => ({
+          code: String(it.code).trim().toUpperCase(),
+          breakoutPrice: Number(it.breakoutPrice) || 0,
+          defensePrice: Number(it.defensePrice) || 0,
+          note: it.note || ''
+        }));
+        saveWatchlist();
+        const hint = document.getElementById('watchlistSyncHint');
+        if (hint) hint.textContent = '✅ 已與電腦「監控股票清單.txt」即時雙向同步，這裡增刪會自動套用到 Telegram 監控。';
+        renderRadar();
+        renderKlineSection();
+        renderAlerts();
+      }
+    } catch (_) {}
   }
 
-  async function pushWatchlistToServer() {
-    return false;
+  async function pushWatchlistToServer(payload) {
+    try {
+      const resp = await fetch('/api/watchlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      return resp.ok;
+    } catch (_) {
+      return false;
+    }
   }
 
   function findStockExact(code) {
