@@ -49,8 +49,19 @@
           </button>
         </div>
       </div>
+      <div class="live-bar" id="liveBar">
+        <div class="live-bar-left">
+          <span class="live-dot" id="liveDot"></span>
+          <span id="liveStatusText">示範模式｜點擊右側綁定 Cloudflare 即時報價</span>
+        </div>
+        <div class="live-bar-actions">
+          <button type="button" class="live-mini-btn hidden" id="btnRefreshNow" title="立即更新">🔄</button>
+          <button type="button" class="live-mini-btn hidden" id="btnTogglePause" title="暫停/繼續自動更新">⏸️</button>
+          <button type="button" class="live-mini-btn accent" id="btnOpenLiveConfig">⚡ 即時源</button>
+        </div>
+      </div>
       <div class="demo-ribbon" id="demoRibbon">
-        <span class="ribbon-tag">研究示範</span>
+        <span class="ribbon-tag" id="ribbonTag">研究示範</span>
         <span id="demoRibbonText">目前為示範模擬數據｜僅供量化研究與介面驗證，非投資建議</span>
       </div>
     </header>
@@ -202,6 +213,25 @@
 
       <!-- TAB 5: 自選與警示（Telegram 連動中心） -->
       <section class="tab-panel" id="tab-alerts" data-tab="alerts" aria-label="自選與警示">
+        <!-- Cloudflare Worker Live Quote Connection Card -->
+        <div class="card live-config-card" id="liveConfigCard">
+          <div class="card-head">
+            <h2 class="card-title">⚡ 盤中即時行情連線（每 15 秒跳動）</h2>
+            <span class="chip-muted" id="liveConnBadge">未連線</span>
+          </div>
+          <p class="tg-desc">
+            貼上您的免費 <strong>Cloudflare Worker</strong> 中轉網址（例：<code>https://wealth-winner-live.xxxx.workers.dev</code>），即刻切換為<strong>臺灣證券交易所盤中真實報價</strong>（大盤＋個股＋自訂代號每 15 秒自動刷新，切換背景自動省電暫停）。
+          </p>
+          <div class="live-input-row">
+            <input type="url" id="inputWorkerUrl" class="dark-input" placeholder="https://wealth-winner-live.你的網域.workers.dev" autocomplete="off" />
+            <button type="button" class="btn-primary-tg" id="btnSaveWorker">連線測試</button>
+          </div>
+          <div class="live-config-footer">
+            <span id="liveConfigHint" class="sync-hint" style="margin:0;">設定將保存於本機瀏覽器；或直接填進 GitHub <code>live-config.js</code> 讓所有裝置自動生效。</span>
+            <button type="button" class="btn-link-muted hidden" id="btnClearWorker">切回示範模式</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <h2 class="card-title">⭐ 我的自選監控清單</h2>
@@ -213,7 +243,7 @@
             <input type="number" step="0.5" id="inputNewDefense" placeholder="防守價(選填)" />
             <button type="submit" class="btn-action primary" id="btnAddCustomStock">＋ 加入監控</button>
           </form>
-          <p class="sync-hint" id="watchlistSyncHint">提示：可輸入任意上市／上櫃 4 碼代號；透過本機伺服器開啟時會自動同步至「監控股票清單.txt」。</p>
+          <p class="sync-hint" id="watchlistSyncHint">提示：雲端靜態版自選股僅儲存於您手機本機瀏覽器，不回傳任何後端；Telegram 雲端監控清單請於您的 GitHub 私人倉庫修改 <code>watchlist.txt</code>。</p>
           <div id="watchlistContainer" class="stack-list"></div>
         </div>
 
@@ -224,7 +254,7 @@
             <span class="chip-tg">免費・無則數上限</span>
           </div>
           <p class="tg-desc">
-            搭配專案內建的 <code>monitor/twse_telegram_monitor.ps1</code>（Windows 免安裝直接執行），掃描臺灣證券交易所公開日成交與三大法人日報，符合您設定的起漲或警戒條件即自動推播至手機 Telegram。
+            雲端隔離版由 <strong>GitHub Actions（私人倉庫）</strong> 於週一～五盤中每 10 分鐘自動巡檢、15:35 推播盤後三大法人總結，關電腦也能準時通知，且與您的實體電腦完全隔離。
           </p>
 
           <div class="tg-sim-controls">
@@ -238,11 +268,11 @@
           <div class="tg-chat-preview" id="tgChatPreview" aria-live="polite"></div>
 
           <div class="tg-steps">
-            <h3>📱 手機 Telegram 隨時加減股指令（盤中監控開啟時）</h3>
+            <h3>📱 手機隨時修改雲端監控清單（零跳板隔離設計）</h3>
             <ol>
-              <li>傳 <code>/add 2303</code> 或 <code>/add 2303 55 48</code>（附突破價／防守價）即時加入監控。</li>
-              <li>傳 <code>/del 2303</code> 移出監控；傳 <code>/list</code> 看完整清單；傳 <code>/now</code> 立刻查最新報價。</li>
-              <li>亦可直接打開電腦資料夾中的 <code>監控股票清單.txt</code> 編輯，存檔下一輪自動生效。</li>
+              <li>用手機瀏覽器打開您的 GitHub 私人倉庫，點開 <code>watchlist.txt</code> 直接增刪股票代號與突破／防守價。</li>
+              <li>Token 與 Chat ID 僅存於 GitHub 加密 <code>Secrets</code>，不接觸您的實體電腦與內網。</li>
+              <li>詳見專案中的 <code>雲端隔離部署與資安指南.md</code> 完成 5 分鐘設定。</li>
             </ol>
           </div>
         </div>
@@ -304,6 +334,7 @@
   <!-- Toast Feedback -->
   <div class="toast hidden" id="appToast" role="status" aria-live="polite"></div>
 
+  <script src="./live-config.js"></script>
   <script src="./data.js"></script>
   <script src="./app.js"></script>
 </body>

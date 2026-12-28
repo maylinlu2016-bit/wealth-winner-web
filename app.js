@@ -3,6 +3,9 @@
 (function () {
   const DATA = window.WEALTH_DATA;
 
+  const LIVE_CFG = window.WEALTH_LIVE_CONFIG || { workerUrl: '', refreshSeconds: 15 };
+  const STORAGE_WORKER_KEY = 'wealth_winner_worker_url_v1';
+
   const state = {
     activeTab: 'overview',
     activeSession: 'intra',
@@ -15,8 +18,45 @@
     subchart: 'volume',
     maVisible: { 5: true, 20: true, 60: true },
     hoverIndex: null,
-    watchlist: loadWatchlist()
+    watchlist: loadWatchlist(),
+    live: {
+      workerUrl: loadWorkerUrl(),
+      refreshSeconds: Math.max(10, Number(LIVE_CFG.refreshSeconds) || 15),
+      connected: false,
+      paused: false,
+      fetching: false,
+      lastFetchedAt: '',
+      timerId: null
+    },
+    customQuotes: new Map(),
+    lastTickDir: new Map()
   };
+
+  function normalizeWorkerUrl(raw) {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
+    if (!clean) return '';
+    if (!/^https:\/\/[a-zA-Z0-9._-]+(\/.*)?$/.test(clean) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(clean)) {
+      return '';
+    }
+    return clean;
+  }
+
+  function loadWorkerUrl() {
+    try {
+      const saved = localStorage.getItem(STORAGE_WORKER_KEY);
+      if (saved) return normalizeWorkerUrl(saved);
+    } catch (_) {}
+    return normalizeWorkerUrl(LIVE_CFG.workerUrl || '');
+  }
+
+  function saveWorkerUrl(url) {
+    const clean = normalizeWorkerUrl(url);
+    state.live.workerUrl = clean;
+    try {
+      if (clean) localStorage.setItem(STORAGE_WORKER_KEY, clean);
+      else localStorage.removeItem(STORAGE_WORKER_KEY);
+    } catch (_) {}
+  }
 
   function loadWatchlist() {
     try {
@@ -40,38 +80,11 @@
   }
 
   async function syncWatchlistFromServer() {
-    try {
-      const resp = await fetch('/api/watchlist', { cache: 'no-store' });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (data && data.ok && Array.isArray(data.items) && data.items.length > 0) {
-        state.watchlist = data.items.map((it) => ({
-          code: String(it.code).trim().toUpperCase(),
-          breakoutPrice: Number(it.breakoutPrice) || 0,
-          defensePrice: Number(it.defensePrice) || 0,
-          note: it.note || ''
-        }));
-        saveWatchlist();
-        const hint = document.getElementById('watchlistSyncHint');
-        if (hint) hint.textContent = '✅ 已與電腦「監控股票清單.txt」即時雙向同步，這裡增刪會自動套用到 Telegram 監控。';
-        renderRadar();
-        renderKlineSection();
-        renderAlerts();
-      }
-    } catch (_) {}
+    // 雲端靜態版採純前端唯讀隔離，不呼叫任何後端寫入 API
   }
 
-  async function pushWatchlistToServer(payload) {
-    try {
-      const resp = await fetch('/api/watchlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      return resp.ok;
-    } catch (_) {
-      return false;
-    }
+  async function pushWatchlistToServer() {
+    return false;
   }
 
   function findStockExact(code) {
@@ -105,8 +118,218 @@
     showToast._timer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
+  /* ---------------- LIVE CLOUDFLARE WORKER ENGINE (15s POLLING) ---------------- */
+  function updateLiveStatusUI(mode, text) {
+    const dot = document.getElementById('liveDot');
+    const label = document.getElementById('liveStatusText');
+    const btnRef = document.getElementById('btnRefreshNow');
+    const btnPause = document.getElementById('btnTogglePause');
+    const badge = document.getElementById('liveConnBadge');
+    const clearBtn = document.getElementById('btnClearWorker');
+    const ribbonTag = document.getElementById('ribbonTag');
+    const ribbonText = document.getElementById('demoRibbonText');
+    const toolbarBadge = document.getElementById('dataSourceBadge');
+
+    if (dot) {
+      dot.className = 'live-dot' + (mode === 'connected' ? ' connected' : mode === 'paused' ? ' paused' : mode === 'error' ? ' error' : '');
+    }
+    if (label && text) label.textContent = text;
+
+    const hasUrl = Boolean(state.live.workerUrl);
+    if (btnRef) btnRef.classList.toggle('hidden', !hasUrl);
+    if (btnPause) {
+      btnPause.classList.toggle('hidden', !hasUrl);
+      btnPause.textContent = state.live.paused ? '▶️' : '⏸️';
+      btnPause.title = state.live.paused ? '繼續每 15 秒自動更新' : '暫停自動更新';
+    }
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasUrl);
+
+    if (badge) {
+      if (mode === 'connected') {
+        badge.textContent = `🟢 即時連線中 (${state.live.lastFetchedAt})`;
+        badge.className = 'chip-tg num';
+      } else if (mode === 'paused') {
+        badge.textContent = '⏸️ 已暫停更新';
+        badge.className = 'chip-muted';
+      } else if (mode === 'error') {
+        badge.textContent = '⚠️ 連線失敗';
+        badge.className = 'chip-accent';
+      } else {
+        badge.textContent = '未連線（示範模式）';
+        badge.className = 'chip-muted';
+      }
+    }
+
+    if (mode === 'connected') {
+      if (ribbonTag) ribbonTag.textContent = '盤中即時';
+      if (ribbonText) ribbonText.textContent = `證交所即時報價（更新 ${state.live.lastFetchedAt}・每 ${state.live.refreshSeconds} 秒）｜歷史K線與分點為示範示意，非投資建議`;
+      if (toolbarBadge) toolbarBadge.textContent = `證交所即時連線中 (${state.live.lastFetchedAt})`;
+    } else if (!hasUrl) {
+      if (ribbonTag) ribbonTag.textContent = '研究示範';
+      if (ribbonText) ribbonText.textContent = '目前為示範模擬數據｜僅供量化研究與介面驗證，非投資建議';
+      if (toolbarBadge) toolbarBadge.textContent = '示範模擬數據（非即時報價）';
+    }
+  }
+
+  function applyLivePayload(payload) {
+    if (Array.isArray(payload.indices) && payload.indices.length > 0) {
+      payload.indices.forEach((idx) => {
+        if (idx.code === 'T00' || idx.name.includes('加權')) {
+          DATA.market.indices[0].value = idx.price;
+          DATA.market.indices[0].change = idx.change;
+          DATA.market.indices[0].pct = idx.pct;
+          if (idx.time) DATA.market.indices[0].volume = `更新 ${idx.time}`;
+        } else if (idx.code === 'O00' || idx.name.includes('櫃買')) {
+          DATA.market.indices[1].value = idx.price;
+          DATA.market.indices[1].change = idx.change;
+          DATA.market.indices[1].pct = idx.pct;
+          if (idx.time) DATA.market.indices[1].volume = `更新 ${idx.time}`;
+        }
+      });
+    }
+
+    const byCode = new Map((payload.quotes || []).map((q) => [String(q.code).toUpperCase(), q]));
+    state.lastTickDir.clear();
+
+    let liveUp = 0;
+    let liveDown = 0;
+    let liveFlat = 0;
+
+    DATA.stocks.forEach((s) => {
+      const q = byCode.get(s.code);
+      if (!q || !q.price) return;
+      if (q.price > s.price) state.lastTickDir.set(s.code, 'up');
+      else if (q.price < s.price) state.lastTickDir.set(s.code, 'down');
+
+      s.price = q.price;
+      if (q.prevClose > 0) s.prevClose = q.prevClose;
+      if (q.volumeLots > 0) s.volume = q.volumeLots;
+      if (q.name && q.name !== q.code) s.name = q.name;
+
+      // Update latest candle & append real tick to intraday chart
+      const lastC = s.candles[s.candles.length - 1];
+      if (lastC) {
+        lastC.open = q.open || lastC.open;
+        lastC.high = Math.max(q.high || q.price, lastC.open, q.price);
+        lastC.low = Math.min(q.low || q.price, lastC.open, q.price);
+        lastC.close = q.price;
+        if (q.volumeLots > 0) lastC.volume = q.volumeLots;
+      }
+      if (Array.isArray(s.intraday) && q.time) {
+        const hhmm = q.time.slice(0, 5);
+        const tail = s.intraday[s.intraday.length - 1];
+        if (!tail || tail.time !== hhmm) {
+          s.intraday.push({ time: hhmm, price: q.price });
+          if (s.intraday.length > 60) s.intraday.shift();
+        } else {
+          tail.price = q.price;
+        }
+      }
+
+      // Live dynamic signal classification
+      const pct = q.pct;
+      if (pct > 0) liveUp += 1;
+      else if (pct < 0) liveDown += 1;
+      else liveFlat += 1;
+
+      const nextStrats = new Set(s.strategies.filter((t) => t === 'trust' || t === 'leader'));
+      if (pct >= 3.0) {
+        nextStrats.add('breakout');
+        s.signalType = 'bull';
+        s.signalTitle = `盤中即時急漲 +${pct.toFixed(2)}%`;
+      } else if (pct <= -3.0) {
+        nextStrats.add('warning');
+        s.signalType = 'warn';
+        s.signalTitle = `盤中即時轉弱 ${pct.toFixed(2)}%`;
+      }
+      s.strategies = Array.from(nextStrats);
+    });
+
+    // Save all quotes (including user-added custom codes like 2303, 0050)
+    byCode.forEach((q, code) => {
+      state.customQuotes.set(code, q);
+    });
+
+    // Recalculate sector averages from live constituent stocks
+    DATA.sectors.forEach((sec) => {
+      const members = sec.leaderCodes
+        .map((code) => byCode.get(code))
+        .filter((q) => q && typeof q.pct === 'number');
+      if (members.length > 0) {
+        const avg = members.reduce((sum, m) => sum + m.pct, 0) / members.length;
+        sec.changePct = Number(avg.toFixed(2));
+      }
+    });
+
+    if (liveUp + liveDown + liveFlat > 0) {
+      DATA.market.breadth = { up: liveUp, flat: liveFlat, down: liveDown };
+    }
+  }
+
+  async function pollLiveQuotes(isManual) {
+    if (!state.live.workerUrl || state.live.fetching) return;
+    if (!isManual && (state.live.paused || document.visibilityState === 'hidden')) return;
+
+    const codeSet = new Set(DATA.stocks.map((s) => s.code));
+    state.watchlist.forEach((w) => {
+      if (w && w.code) codeSet.add(String(w.code).toUpperCase());
+    });
+    const codesParam = Array.from(codeSet).slice(0, 30).join(',');
+
+    state.live.fetching = true;
+    if (isManual) updateLiveStatusUI('connected', '正在向證交所更新即時報價...');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    try {
+      const url = `${state.live.workerUrl}/api/quotes?codes=${encodeURIComponent(codesParam)}&indices=1`;
+      const resp = await fetch(url, { cache: 'no-store', signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = await resp.json();
+      if (!payload || !payload.ok) throw new Error((payload && payload.error) || 'Invalid payload');
+
+      state.live.connected = true;
+      state.live.lastFetchedAt = payload.fetchedAt || new Date().toTimeString().slice(0, 8);
+      applyLivePayload(payload);
+      updateLiveStatusUI(
+        state.live.paused ? 'paused' : 'connected',
+        state.live.paused
+          ? `已暫停（最後更新 ${state.live.lastFetchedAt}）`
+          : `盤中即時 ${state.live.lastFetchedAt}・每 ${state.live.refreshSeconds} 秒更新`
+      );
+      renderAll();
+      if (isManual) showToast(`✅ 已更新 ${payload.quotes.length} 檔證交所即時報價（${state.live.lastFetchedAt}）`);
+    } catch (err) {
+      clearTimeout(timeoutId);
+      state.live.connected = false;
+      updateLiveStatusUI('error', `即時源連線異常（${err && err.message ? err.message : '網路逾時'}）`);
+      if (isManual) showToast('⚠️ Cloudflare Worker 連線失敗，請確認網址與允許網域設定');
+    } finally {
+      state.live.fetching = false;
+    }
+  }
+
+  function startLivePolling() {
+    if (state.live.timerId) {
+      clearInterval(state.live.timerId);
+      state.live.timerId = null;
+    }
+    const inputEl = document.getElementById('inputWorkerUrl');
+    if (inputEl && !inputEl.value && state.live.workerUrl) {
+      inputEl.value = state.live.workerUrl;
+    }
+    if (!state.live.workerUrl) {
+      updateLiveStatusUI('idle', '示範模式｜點右側「⚡ 即時源」綁定 Cloudflare 每 15 秒更新');
+      return;
+    }
+    pollLiveQuotes(false);
+    state.live.timerId = setInterval(() => pollLiveQuotes(false), state.live.refreshSeconds * 1000);
+  }
+
   /* Optional: Try loading live exported TWSE snapshot JSON if user ran monitor script */
   async function tryLoadRealSnapshot() {
+    if (state.live.workerUrl) return;
     try {
       const resp = await fetch('../data/market_snapshot.json', { cache: 'no-store' });
       if (!resp.ok) return;
@@ -987,17 +1210,40 @@
       container.innerHTML = state.watchlist
         .map((item) => {
           const st = findStockExact(item.code);
-          const ch = st ? calcChange(st) : null;
-          const titleHtml = st
-            ? `<strong>${st.name}</strong> <span class="stock-code num">${st.code}</span>
-               <span class="num ${ch.cls}" style="margin-left:6px;font-weight:700;">${st.price.toFixed(1)} (${ch.sign}${ch.pct.toFixed(2)}%)</span>`
-            : `<strong>${item.note || '自訂監控股'}</strong> <span class="stock-code num">${item.code}</span>
-               <span class="chip-tg" style="margin-left:6px;">Telegram 即時監控中</span>`;
+          const cq = state.customQuotes.get(item.code);
+          const livePrice = st ? st.price : cq ? cq.price : 0;
+          const liveName = st ? st.name : cq ? cq.name : item.note || '自訂監控股';
+          const ch = st
+            ? calcChange(st)
+            : cq
+            ? {
+                diff: cq.change,
+                pct: cq.pct,
+                cls: cq.change > 0 ? 'up' : cq.change < 0 ? 'down' : 'flat',
+                sign: cq.change > 0 ? '+' : ''
+              }
+            : null;
+
+          let alertHitHtml = '';
+          if (livePrice > 0 && item.breakoutPrice > 0 && livePrice >= item.breakoutPrice) {
+            alertHitHtml = `<span class="sig-badge sig-bull" style="margin-left:5px;">🎯 達突破價</span>`;
+          } else if (livePrice > 0 && item.defensePrice > 0 && livePrice <= item.defensePrice) {
+            alertHitHtml = `<span class="sig-badge sig-warn" style="margin-left:5px;">🛡️ 觸防守價</span>`;
+          }
+
+          const tickDir = state.lastTickDir.get(item.code);
+          const flashCls = tickDir === 'up' ? 'tick-flash-up' : tickDir === 'down' ? 'tick-flash-down' : '';
+
+          const titleHtml = ch
+            ? `<strong>${liveName}</strong> <span class="stock-code num">${item.code}</span>
+               <span class="num ${ch.cls}" style="margin-left:6px;font-weight:700;">${livePrice.toFixed(1)} (${ch.sign}${ch.pct.toFixed(2)}%)</span>${alertHitHtml}`
+            : `<strong>${liveName}</strong> <span class="stock-code num">${item.code}</span>
+               <span class="chip-tg" style="margin-left:6px;">${state.live.workerUrl ? '待更新報價' : '尚未連即時源'}</span>`;
           const actionBtn = st
             ? `<button type="button" class="btn-action primary" data-open-kline="${st.code}" style="padding:7px 10px;">看K線</button>`
-            : `<button type="button" class="btn-action" disabled style="padding:7px 10px;opacity:0.65;">TG 監控</button>`;
+            : `<button type="button" class="btn-action" disabled style="padding:7px 10px;opacity:0.7;">${cq ? `量 ${formatNumber(cq.volumeLots)}張` : '自訂監控'}</button>`;
           return `
-            <div class="watch-card">
+            <div class="watch-card ${flashCls}">
               <div class="watch-top">
                 <div>${titleHtml}</div>
                 <button type="button" class="btn-close-modal" data-remove="${item.code}" aria-label="移除自選">✕</button>
@@ -1299,9 +1545,72 @@
         renderRadar();
         renderKlineSection();
         renderAlerts();
+        if (state.live.workerUrl) pollLiveQuotes(true);
         showToast(synced ? `✅ 已加入 ${code} 並同步至「監控股票清單.txt」` : `✅ 已加入 ${code} 至本機瀏覽器清單`);
       });
     }
+
+    // Live Cloudflare Worker Controls
+    const btnOpenLive = document.getElementById('btnOpenLiveConfig');
+    if (btnOpenLive) {
+      btnOpenLive.addEventListener('click', () => {
+        switchTab('alerts');
+        setTimeout(() => {
+          const card = document.getElementById('liveConfigCard');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      });
+    }
+    const btnRefNow = document.getElementById('btnRefreshNow');
+    if (btnRefNow) btnRefNow.addEventListener('click', () => pollLiveQuotes(true));
+
+    const btnTogglePause = document.getElementById('btnTogglePause');
+    if (btnTogglePause) {
+      btnTogglePause.addEventListener('click', () => {
+        state.live.paused = !state.live.paused;
+        if (state.live.paused) {
+          updateLiveStatusUI('paused', `已暫停自動更新（最後 ${state.live.lastFetchedAt || '--:--'}）`);
+          showToast('已暫停 15 秒自動更新');
+        } else {
+          pollLiveQuotes(true);
+        }
+      });
+    }
+
+    const btnSaveWorker = document.getElementById('btnSaveWorker');
+    if (btnSaveWorker) {
+      btnSaveWorker.addEventListener('click', () => {
+        const raw = document.getElementById('inputWorkerUrl').value;
+        const clean = normalizeWorkerUrl(raw);
+        if (!clean) {
+          showToast('請輸入正確的 https://...workers.dev 網址');
+          return;
+        }
+        saveWorkerUrl(clean);
+        state.live.paused = false;
+        startLivePolling();
+        pollLiveQuotes(true);
+      });
+    }
+
+    const btnClearWorker = document.getElementById('btnClearWorker');
+    if (btnClearWorker) {
+      btnClearWorker.addEventListener('click', () => {
+        saveWorkerUrl('');
+        document.getElementById('inputWorkerUrl').value = '';
+        if (state.live.timerId) clearInterval(state.live.timerId);
+        state.live.timerId = null;
+        state.live.connected = false;
+        updateLiveStatusUI('idle', '已切回示範模式｜可隨時重新綁定 Cloudflare 即時源');
+        showToast('已切回示範模擬模式');
+      });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.live.workerUrl && !state.live.paused) {
+        pollLiveQuotes(false);
+      }
+    });
 
     // Telegram simulate
     document.getElementById('tgStockSelect').addEventListener('change', (e) => {
@@ -1326,6 +1635,7 @@
 
   initEvents();
   renderAll();
+  startLivePolling();
   tryLoadRealSnapshot();
   syncWatchlistFromServer();
 })();

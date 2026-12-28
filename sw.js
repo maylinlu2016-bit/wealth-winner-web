@@ -1,8 +1,9 @@
-const CACHE_NAME = 'wealth-winner-v1';
+const CACHE_NAME = 'wealth-winner-v2';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './live-config.js',
   './data.js',
   './app.js',
   './manifest.webmanifest',
@@ -25,6 +26,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  // Never cache cross-origin live quote API requests
+  if (reqUrl.origin !== self.location.origin) return;
+
   event.respondWith(
     fetch(event.request)
       .then((resp) => {
