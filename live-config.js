@@ -4,6 +4,6 @@
  * （亦可留空，改在手機網頁內的「自選推播 → 盤中即時行情連線」直接貼上設定）
  */
 window.WEALTH_LIVE_CONFIG = {
-  workerUrl:https://wealth-winner-live.maylinlu2016.workers.dev/',
+  workerUrl:'https://wealth-winner-live.maylinlu2016.workers.dev/',
   refreshSeconds: 15
 };
