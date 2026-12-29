@@ -280,10 +280,11 @@
     if (isManual) updateLiveStatusUI('connected', '正在向證交所更新即時報價...');
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const timeoutId = setTimeout(() => controller.abort(new Error('連線逾時，稍後自動重試')), 25000);
     try {
-      const url = `${state.live.workerUrl}/api/quotes?codes=${encodeURIComponent(codesParam)}&indices=1`;
-      const resp = await fetch(url, { cache: 'no-store', signal: controller.signal });
+      const bust = Math.floor(Date.now() / 10000);
+      const url = `${state.live.workerUrl}/api/quotes?codes=${encodeURIComponent(codesParam)}&indices=1&_t=${bust}`;
+      const resp = await fetch(url, { signal: controller.signal });
       clearTimeout(timeoutId);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const payload = await resp.json();
@@ -302,9 +303,18 @@
       if (isManual) showToast(`✅ 已更新 ${payload.quotes.length} 檔證交所即時報價（${state.live.lastFetchedAt}）`);
     } catch (err) {
       clearTimeout(timeoutId);
-      state.live.connected = false;
-      updateLiveStatusUI('error', `即時源連線異常（${err && err.message ? err.message : '網路逾時'}）`);
-      if (isManual) showToast('⚠️ Cloudflare Worker 連線失敗，請確認網址與允許網域設定');
+      const reason = err && err.name === 'AbortError'
+        ? '證交所回應較慢（逾時），15 秒後自動重試'
+        : err && err.message
+        ? err.message
+        : '網路逾時';
+      if (!state.live.lastFetchedAt) {
+        state.live.connected = false;
+        updateLiveStatusUI('error', `即時源連線異常（${reason}）`);
+      } else {
+        updateLiveStatusUI('paused', `暫時逾時（保留 ${state.live.lastFetchedAt} 報價，自動重試中）`);
+      }
+      if (isManual) showToast(`⚠️ ${reason}`);
     } finally {
       state.live.fetching = false;
     }
